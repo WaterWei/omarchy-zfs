@@ -70,13 +70,18 @@ jobs:
           path: omarchy-zfs
 
       - name: Clone upstream omarchy-iso
+        env:
+          UPSTREAM_REF_INPUT: ${{ inputs.upstream_ref }}
         run: |
-          REF="${{ inputs.upstream_ref }}"
+          set -euo pipefail
+          REF="$UPSTREAM_REF_INPUT"
           [[ -n "$REF" ]] || REF=$(cat omarchy-zfs/iso/UPSTREAM_REF)
           git clone https://github.com/omacom-io/omarchy-iso.git upstream
           cd upstream
           git checkout --force --detach "$REF"
           git submodule update --init --recursive --jobs=8
+          echo "UPSTREAM_REF=$REF" >> "$GITHUB_ENV"
+          echo "UPSTREAM_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Apply omarchy-zfs overlay
         run: |
@@ -185,8 +190,34 @@ jobs:
           grep -iE '(^|[[:space:]])(ERROR|WARNING):' ../iso-out/build.log | tail -300 > ../iso-out/build-issues.log || true
           cp /out/*.iso ../iso-out/
 
+      - name: Record packaged Omarchy version
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          descs=(/tmp/omarchy-root-image-localdb/local/*/desc)
+          (( ${#descs[@]} > 0 )) || { echo "ERROR: root image package database not found" >&2; exit 1; }
+          omarchy_package=""
+          omarchy_version=""
+          for desc in "${descs[@]}"; do
+            name=$(awk '/^%NAME%$/{getline; print; exit}' "$desc")
+            if [[ $name == omarchy || $name == omarchy-dev ]]; then
+              omarchy_package=$name
+              omarchy_version=$(awk '/^%VERSION%$/{getline; print; exit}' "$desc")
+              break
+            fi
+          done
+          [[ -n $omarchy_package && -n $omarchy_version ]] || {
+            echo "ERROR: omarchy package not found in root image database" >&2
+            exit 1
+          }
+          printf '%s\n' "$omarchy_package" > iso-out/omarchy-package.txt
+          printf '%s\n' "$omarchy_version" > iso-out/omarchy-version.txt
+          echo "Packaged Omarchy: $omarchy_package $omarchy_version"
+
       - name: Verify ISO and prepare release assets
         shell: bash
+        env:
+          ZFS_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
           cd iso-out
@@ -217,22 +248,38 @@ jobs:
             [ "$size" -lt 2147483648 ] || { echo "ERROR: release asset too large: $part" >&2; exit 1; }
           done
 
-          cat > release-notes.md <<EOF
-          # omarchy-zfs ISO build ${{ github.run_id }}
+          python3 - "$iso" <<'PYEOF'
+          from pathlib import Path
+          import os
+          import sys
+
+          iso = sys.argv[1]
+          zfs_ref = os.environ["ZFS_REF"]
+          upstream_ref = os.environ.get("UPSTREAM_REF", "").strip()
+          upstream_commit = os.environ["UPSTREAM_COMMIT"].strip()
+          upstream_label = upstream_commit
+          if upstream_ref and upstream_ref != upstream_commit:
+              upstream_label = f"{upstream_ref} ({upstream_commit})"
+          omarchy_version = Path("omarchy-version.txt").read_text(encoding="utf-8").strip()
+          omarchy_package = Path("omarchy-package.txt").read_text(encoding="utf-8").strip()
+
+          notes = f"""# omarchy-zfs ISO build {os.environ['GITHUB_RUN_ID']}
 
           ## English
 
-          Automatically built from ref ${{ inputs.ref }} with upstream ${{ inputs.upstream_ref }}.
+          Automatically built from omarchy-zfs ref `{zfs_ref}` with upstream omarchy-iso `{upstream_label}`.
+
+          **Omarchy version:** `{omarchy_version}` (`{omarchy_package}` package in the ISO)
 
           GitHub Releases limits a single asset to 2 GiB, so the ISO is packaged as a multi-volume zip.
 
           ### Download and extract
 
-          Download every file named `$iso.zip`, `$iso.z01`, `$iso.z02`, ... into the same directory, then run:
+          Download every file named `{iso}.zip`, `{iso}.z01`, `{iso}.z02`, ... into the same directory, then run:
 
           ```bash
-          unzip "$iso.zip"
-          sha256sum -c "$iso.sha256"
+          unzip "{iso}.zip"
+          sha256sum -c "{iso}.sha256"
           ```
 
           The zip contains the original ISO. No manual merge script is needed.
@@ -243,23 +290,27 @@ jobs:
 
           ## 中文说明
 
-          本 ISO 自动从 omarchy-zfs ref ${{ inputs.ref }} 与上游 ${{ inputs.upstream_ref }} 构建。
+          本 ISO 自动从 omarchy-zfs ref `{zfs_ref}` 与上游 omarchy-iso `{upstream_label}` 构建。
+
+          **本次打包的 Omarchy 版本：** `{omarchy_version}`（ISO 内 `{omarchy_package}` 软件包）
 
           GitHub Release 单个附件不能超过 2 GiB，因此 ISO 使用多卷 zip 分卷发布。
 
           ### 下载与解压
 
-          请下载同一个 release 中的所有 `$iso.zip`、`$iso.z01`、`$iso.z02` ... 文件，放到同一个目录后运行：
+          请下载同一个 release 中的所有 `{iso}.zip`、`{iso}.z01`、`{iso}.z02` ... 文件，放到同一个目录后运行：
 
           ```bash
-          unzip "$iso.zip"
-          sha256sum -c "$iso.sha256"
+          unzip "{iso}.zip"
+          sha256sum -c "{iso}.sha256"
           ```
 
           解压后即可得到完整 ISO，无需手动合并脚本。
 
           Release assets 中的 `README.zh-CN.md` 是完整的中文项目说明。
-          EOF
+          """
+          Path("release-notes.md").write_text(notes, encoding="utf-8")
+          PYEOF
 
       - name: Create GitHub Release
         env:
