@@ -235,4 +235,15 @@ mkdir -p "$zbm_dir"
 curl -fsSL --location -o "$zbm_dir/vmlinuz.EFI" "https://get.zfsbootmenu.org/efi"
 [[ -s "$zbm_dir/vmlinuz.EFI" ]] || { echo "ERROR: ZBM EFI download is empty" >&2; exit 1; }
 
+# mkarchiso pacstraps the live root with the build cache's pacman-offline.conf.
+# Its default CacheDir is /var/cache/pacman/pkg, which the container's own
+# pacman uses too. When Omarchy's repo rebuilds a package under the same
+# filename as Arch's (seen with expat-2.11.0-1), the container's copy wins and
+# pacman rejects it with "invalid or corrupted package (checksum)". Take the
+# live packages straight from the offline mirror, as newer upstream does.
+offline_conf="$build_cache_dir/pacman-offline.conf"
+if ! grep -q '^CacheDir = /var/cache/omarchy/mirror/offline$' "$offline_conf"; then
+  sed -i '/^\[options\]/a CacheDir = /var/cache/omarchy/mirror/offline' "$offline_conf"
+fi
+
 echo ">>> [zfs] done"
