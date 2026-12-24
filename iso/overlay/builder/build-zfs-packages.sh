@@ -83,12 +83,24 @@ for aur_pkg in perl-config-inifiles sanoid zfs-utils zfs-dkms perl-boolean zfsbo
   su builder -c "git clone --depth=1 'https://aur.archlinux.org/$aur_pkg.git' '$build_work/$aur_pkg-aur'"
   if [[ $aur_pkg == zfs-utils ]]; then
     src="$build_work/zfs-utils-aur/PKGBUILD"
-    # zfs-utils is built against the builder's OpenSSL (libcrypto.so.4), but
-    # the target installs Omarchy's OpenSSL 3 (libcrypto.so.3). Ship the exact
-    # runtime libraries that mount.zfs was linked against inside the package.
-    # Without this, mkinitcpio reports:
-    #   binary dependency 'libcrypto.so.4' not found for 'mount.zfs'
-    python3 - "$src" <<'PYEOF'
+    # Older targets have OpenSSL 3 and lack libcrypto.so.4, so zfs-utils needs
+    # the builder's library bundled (otherwise mkinitcpio reports "binary
+    # dependency 'libcrypto.so.4' not found for 'mount.zfs'"). Omarchy 4.6.2
+    # already ships OpenSSL 4: its openssl package owns both libcrypto.so.4
+    # and libssl.so.4. Bundling them again makes mkarchiso fail with
+    # "exists in both 'openssl' and 'zfs-utils'". Only bundle when the target
+    # root image does not provide the libraries itself.
+    target_has_openssl4=false
+    for files in /tmp/omarchy-root-image-localdb/local/openssl-*/files; do
+      if grep -qx 'usr/lib/libcrypto.so.4' "$files" && grep -qx 'usr/lib/libssl.so.4' "$files"; then
+        target_has_openssl4=true
+        break
+      fi
+    done
+    if [[ $target_has_openssl4 == true ]]; then
+      echo ">>> [zfs] target OpenSSL 4 already provides libcrypto.so.4/libssl.so.4; not bundling them in zfs-utils"
+    else
+      python3 - "$src" <<'PYEOF'
 import sys, pathlib
 p = pathlib.Path(sys.argv[1])
 s = p.read_text()
@@ -119,6 +131,7 @@ if brace < 0:
 s = s[:brace+1] + patch + s[brace+1:]
 p.write_text(s)
 PYEOF
+    fi
   fi
   build_one "$aur_pkg" "$build_work/$aur_pkg-aur"
 done
