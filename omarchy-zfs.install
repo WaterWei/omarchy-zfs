@@ -112,8 +112,20 @@ _repo_guard() {
   fi
 }
 
+_populate_keyring() {
+  # A root image copied onto ZFS may carry an unpopulated /etc/pacman.d/gnupg:
+  # only the Omarchy/ZFS keys get imported by the bootstrap, so the first
+  # upgrade of archlinux-keyring fails with "unknown trust". Populating from
+  # the installed keyring packages is idempotent and needs no network.
+  if [[ -d /etc/pacman.d/gnupg ]] && command -v pacman-key &>/dev/null; then
+    pacman-key --init &>/dev/null || true
+    pacman-key --populate archlinux omarchy &>/dev/null || true
+  fi
+}
+
 _common() {
   _require_omarchy || true
+  _populate_keyring
   _repo_guard
   if ! _is_zfs_root; then
     echo ":: omarchy-zfs: root is not ZFS -- the boot-safety hooks stay inactive."
@@ -148,8 +160,8 @@ POOLS
   _ensure_hostid
   _mask_snapper_units
   # Drop the stale btrfs snapper config omarchy's installer leaves behind --
-  # without this, `omarchy update`'s first step (omarchy-snapshot create)
-  # fails on ZFS and aborts every update.
+  # otherwise omarchy-snapshot prints a misleading "subvolume is not a btrfs
+  # subvolume" IO error on every update (older releases aborted there).
   if command -v omarchy-zfs-snapper-guard &>/dev/null; then
     omarchy-zfs-snapper-guard || true
   fi
@@ -177,7 +189,8 @@ omarchy-zfs installed.
   * Snapper self-heal:       zz-omarchy-zfs-snapper-guard.hook (keeps `omarchy update` working)
   * BootOrder self-heal:     zz-omarchy-zfs-bootorder-guard.hook (keeps ZBM first in NVRAM)
   * Monthly scrub:           omarchy-zfs-scrub.timer (enabled)
-  * Repo guard:              omarchy-zfs-pacman-repo.path (keeps [omarchy-zfs] in pacman.conf)
+  * Repo + keyring self-heal: omarchy-zfs-pacman-repo.path (keeps [omarchy] and
+                             [omarchy-zfs] in pacman.conf; populates keys)
   * ZBM config reference:    /etc/zfsbootmenu/config.yaml.example
   * Hibernation (ZFS zvol):  omarchy-zfs-hibernation-{setup,remove,available}
 

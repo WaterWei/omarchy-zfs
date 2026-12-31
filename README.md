@@ -72,14 +72,14 @@ a kernel that cannot import the pool. A pair it staged for a kernel that is
 gone is removed, unless it is the last one. The self-heal hook runs it whenever
 a kernel or a ZFS package is installed, upgraded or removed.
 
-Omarchy 4.5 installs its own kernel, `linux-omarchy`, and makes it the default.
-It is a 7.2 kernel, and ZFS only builds for it from OpenZFS 2.4.4
-(`Linux-Maximum: 7.2`). With an older ZFS the kernel guard stops the upgrade.
+Omarchy installs its own kernel, `linux-omarchy`, and makes it the default.
+It is a 7.3 kernel, so ZFS needs OpenZFS 2.4.5 (`Linux-Maximum: 7.3`); 2.4.4
+covered 7.2. With an older ZFS the kernel guard stops the upgrade.
 Update ZFS first, in its own transaction. Keep the `aur/` prefix: `[archzfs]`
 carries an older `zfs-dkms`, and pacman and yay both prefer a repo copy:
 
 ```sh
-yay -S aur/zfs-dkms aur/zfs-utils    # 2.4.4 or later, from the AUR
+yay -S aur/zfs-dkms aur/zfs-utils    # 2.4.5 or later, from the AUR
 ```
 
 Then `omarchy update` goes through, and `/boot` holds both kernels. ZBM boots
@@ -147,8 +147,8 @@ IO Error (subvolume is not a btrfs subvolume).
 Something went wrong during the update!
 ```
 
-The update aborts before a single package is touched, so the system is
-**permanently un-updatable** until it's fixed.
+On current Omarchy releases the update prints that error and continues
+without a snapshot; older releases aborted before touching any package.
 
 `omarchy-zfs-snapper-guard` removes snapper configs whose `SUBVOLUME` isn't
 actually on btrfs. With no configs listed, `omarchy-snapshot`'s loop is empty
@@ -209,14 +209,18 @@ actually caused the problem.
 The signed repo at omarchy-zfs.com is the only way this package updates.
 Omarchy rewrites `/etc/pacman.conf` from its own channel templates on a
 channel switch (`omarchy channel set`) and during install, and that drops
-every repo it did not write. Nothing complains. The machine just stops getting
-omarchy-zfs fixes.
+every repo it did not write. On a ZFS install copied from the root image,
+the starting `pacman.conf` can also be stock Arch with no `[omarchy]` repo and
+an unpopulated pacman keyring. Nothing complains. The machine just stops
+getting Omarchy or omarchy-zfs fixes, or hits signature/dependency errors.
 
 `omarchy-zfs-pacman-repo.path` watches `/etc/pacman.conf`. When it changes,
-`omarchy-zfs-pacman-repo` appends the `[omarchy-zfs]` section if it is missing
-and trusts the release key from the copy the package ships. It never touches
-anything else, so `[archzfs]` and `IgnorePkg` entries a channel switch drops
-stay dropped. Those are yours to put back.
+`omarchy-zfs-pacman-repo` populates the Arch/Omarchy keyrings, restores
+`[omarchy]` from `pkgs.omarchy.org/stable` (and corrects an obsolete
+`pkgs.omarchy.org/$arch` URL), appends `[omarchy-zfs]` if missing, and trusts
+the release key from the copy the package ships. It never touches anything
+else, so `[archzfs]` and `IgnorePkg` entries a channel switch drops stay
+dropped. Those are yours to put back.
 
 Opt out with `OMARCHY_ZFS_REPO_GUARD=0` in `/etc/omarchy-zfs/repo.conf`.
 

@@ -114,10 +114,14 @@ fi
 # linux-mainline-panther-lake's 7.0rc4-2, which then compared as older than
 # everything and passed by accident.
 kernel_xy() {
-  [[ $1 =~ ^([0-9]+)\.([0-9]+) ]] && printf '%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  # pacman -Q returns an epoch for kernels like linux-omarchy (1:7.3.11-2).
+  # Strip it so the leading X.Y is the kernel version, not the epoch.
+  local v="${1#*:}"
+  [[ $v =~ ^([0-9]+)\.([0-9]+) ]] && printf '%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 }
 kernel_xyz() {
-  [[ $1 =~ ^([0-9]+\.[0-9]+\.[0-9]+) ]] && printf '%s' "${BASH_REMATCH[1]}"
+  local v="${1#*:}"
+  [[ $v =~ ^([0-9]+\.[0-9]+\.[0-9]+) ]] && printf '%s' "${BASH_REMATCH[1]}"
 }
 
 failed=()
@@ -187,4 +191,6 @@ done
   echo "║    OMARCHY_SKIP_ZFS_KERNEL_CHECK=1 <command>                           ║"
   echo "╚════════════════════════════════════════════════════════════════════════╝"
 } >&2
+echo "If GitHub is unreachable, fetch zfs-<version>.tar.gz(.asc) on another" \
+     "machine and place it in ~/.cache/yay/zfs-dkms/ and ~/.cache/yay/zfs-utils/." >&2
 exit 1

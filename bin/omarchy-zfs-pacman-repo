@@ -1,20 +1,21 @@
 #!/bin/bash
 
-# omarchy:summary=Keep the [omarchy-zfs] repo in /etc/pacman.conf, and its signing key trusted.
+# omarchy:summary=Keep [omarchy] and [omarchy-zfs] in /etc/pacman.conf, and keys trusted.
 # omarchy:requires-sudo=true
 #
 # The signed repo at omarchy-zfs.com is the package's only distribution
-# channel. Several Omarchy steps rewrite /etc/pacman.conf from its channel
-# templates and drop every repo they did not write: a channel switch
-# (omarchy-refresh-pacman), the first-install step (omarchy-apply-pacman), and
-# any migration that calls either. After that the machine silently stops
-# getting omarchy-zfs updates, fixes included.
+# channel, and Omarchy itself ships from pkgs.omarchy.org/stable. Several
+# Omarchy steps rewrite /etc/pacman.conf from stock Arch or channel templates
+# and drop repos they did not write: a channel switch (omarchy-refresh-pacman),
+# the first-install step (omarchy-apply-pacman), and any migration that calls
+# either. After that the machine silently stops getting Omarchy and
+# omarchy-zfs updates, fixes included.
 #
 # omarchy-zfs-pacman-repo.path runs this whenever /etc/pacman.conf changes. It
-# only ever appends the section when it is missing, so it does nothing on a
-# file that already has it, and its own write triggers one more run that finds
-# the section and stops. [archzfs] and IgnorePkg entries are not restored:
-# those are the admin's choice, and [archzfs] is stale.
+# only ever appends a missing section (or corrects an obsolete [omarchy] URL),
+# so its own write triggers one more run that finds everything in place and
+# stops. [archzfs] and IgnorePkg entries are not restored: those are the
+# admin's choice, and [archzfs] is stale.
 #
 # Opt out with OMARCHY_ZFS_REPO_GUARD=0 in /etc/omarchy-zfs/repo.conf.
 
@@ -25,6 +26,7 @@ SETTINGS="${OMARCHY_ZFS_REPO_SETTINGS:-/etc/omarchy-zfs/repo.conf}"
 KEY_FILE="${OMARCHY_ZFS_KEY_FILE:-/usr/share/omarchy-zfs/omarchy-zfs.gpg}"
 KEY_FPR="A38BB6838242C1A193FF7D481360E72C018F296D"
 SERVER="https://omarchy-zfs.com/repo/any"
+OMARCHY_SERVER='https://pkgs.omarchy.org/stable/$arch'
 
 OMARCHY_ZFS_REPO_GUARD=1
 # shellcheck source=/dev/null
@@ -36,11 +38,28 @@ OMARCHY_ZFS_REPO_GUARD=1
 # Trust the key before the repo appears, so the first sync can verify the
 # database. Skipped when the keyring is not there yet (an image build, or a
 # pacstrap before pacman-key --init).
-if [[ -z ${OMARCHY_ZFS_SKIP_KEY:-} && -d /etc/pacman.d/gnupg && -r $KEY_FILE ]] &&
-   ! pacman-key --list-keys "$KEY_FPR" &>/dev/null; then
-  pacman-key --add "$KEY_FILE" >/dev/null
-  pacman-key --lsign-key "$KEY_FPR" >/dev/null
-  echo "omarchy-zfs-pacman-repo: trusted the omarchy-zfs release key"
+if [[ -z ${OMARCHY_ZFS_SKIP_KEY:-} && -d /etc/pacman.d/gnupg ]]; then
+  # A root image copied onto ZFS can arrive with an unpopulated pacman
+  # keyring; without Arch's packager keys no keyring package can be upgraded.
+  pacman-key --populate archlinux omarchy >/dev/null 2>&1 || true
+  if [[ -r $KEY_FILE ]] && ! pacman-key --list-keys "$KEY_FPR" &>/dev/null; then
+    pacman-key --add "$KEY_FILE" >/dev/null
+    pacman-key --lsign-key "$KEY_FPR" >/dev/null
+    echo "omarchy-zfs-pacman-repo: trusted the omarchy-zfs release key"
+  fi
+fi
+
+if grep -q '^\[omarchy\]' "$CONF"; then
+  # Older bootstrap scripts wrote https://pkgs.omarchy.org/$arch (no channel).
+  # Only rewrite when the obsolete URL is actually present: sed -i always
+  # replaces the file, which would re-trigger the systemd path unit forever.
+  if grep -q '^Server = https://pkgs\.omarchy\.org/\$arch$' "$CONF"; then
+    sed -i -E 's|^Server = https://pkgs\.omarchy\.org/\$arch$|Server = https://pkgs.omarchy.org/stable/$arch|' "$CONF"
+    echo "omarchy-zfs-pacman-repo: corrected [omarchy] server URL in $CONF"
+  fi
+else
+  printf '\n[omarchy]\nServer = %s\n' "$OMARCHY_SERVER" >> "$CONF"
+  echo "omarchy-zfs-pacman-repo: restored [omarchy] in $CONF"
 fi
 
 grep -q '^\[omarchy-zfs\]' "$CONF" && exit 0

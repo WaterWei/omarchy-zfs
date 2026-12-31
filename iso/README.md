@@ -26,9 +26,10 @@ build dies before mkarchiso. If the account is not in the `docker` group, put a
 
 | Change | Mechanism |
 |---|---|
-| ZFS in the live environment | `zfs-dkms` + `zfs-utils` 2.4.4 and `linux-omarchy-headers` added to `packages.x86_64`; the module builds against the live `linux-omarchy` kernel during the ISO build (a build-time failure, never a boot-time one). A Mac boots `linux-t2`, which gets no module, so the ZFS offer is skipped there |
+| ZFS in the live environment | `zfs-dkms` + `zfs-utils` 2.4.5 and `linux-omarchy-headers` added to `packages.x86_64`; the module builds against the live `linux-omarchy` kernel during the ISO build (a build-time failure, never a boot-time one). A Mac boots `linux-t2`, which gets no module, so the ZFS offer is skipped there |
 | ZFS install path | boot prompt (15s timeout, defaults to stock) → `omarchy-zfs-install` → `omarchy-bootstrap-zfs` in offline mode: pool/datasets/encryption wizard, pacstrap of full Omarchy + omarchy-zfs, ZBM install, finalizers |
-| `[zfs-offline]` mirror on the ISO | `zfs-dkms`/`zfs-utils` built from the AUR (OpenZFS 2.4.4 is the first release that builds for the 7.2 kernels Omarchy 4.5 ships; archzfs is stuck at 2.3.3) plus `linux-omarchy-headers` for the target, `omarchy-zfs` built from this working tree, `sanoid` + `perl-config-inifiles` + `zfsbootmenu` built from the AUR, plus deps the stock mirror lacks |
+| `[zfs-offline]` mirror on the ISO | `zfs-dkms`/`zfs-utils` built from the AUR (OpenZFS 2.4.5 covers the 7.3 kernels in Omarchy 4.6; 2.4.4 covered 7.2; archzfs is stuck at 2.3.3) plus `linux-omarchy-headers` for the target, `omarchy-zfs` built from this working tree, `sanoid` + `perl-config-inifiles` + `zfsbootmenu` built from the AUR, plus deps the stock mirror lacks |
+| Target pacman config | bootstrap applies Omarchy's stable `pacman.conf` and `mirrorlist-stable`, populates the pacman keyring, then restores `[omarchy-zfs]` and upgrades it so updates stay version-matched |
 | ZFSBootMenu | prebuilt release EFI baked at `/usr/share/omarchy-zfs/zbm/vmlinuz.EFI`, so installs are fully offline |
 | Stock installs | untouched — same configurator, orchestrator, cidata autoinstall |
 
@@ -47,10 +48,10 @@ iso/build.sh    # anchored edits fail loudly if upstream restructured
 
 Each published image goes through an untouched run in QEMU (UEFI, virtio,
 fresh disk, fresh NVRAM, no manual repair) ending at a logged-in desktop.
-Last run: the 2026.11.07 image (Omarchy 4.5.1 base), 2026-11-07. Bootstrap
+Last validated run: the 2026.11.07 image (Omarchy 4.5.1 base), 2026-11-07. Bootstrap
 completed hands-off: root image copied into the dataset in under a minute,
 only the missing packages pacstrapped, zfs-dkms 2.4.4 built for linux-omarchy
-7.2.15 in the chroot. The branded ZFSBootMenu prompted once, SDDM accepted the
+7.2.15 in the chroot (newer builds use 2.4.5 for 7.3 kernels). The branded ZFSBootMenu prompted once, SDDM accepted the
 same passphrase, Quattro Hyprland desktop came up with no failed units and
 `[omarchy-zfs]` in `pacman.conf`.
 

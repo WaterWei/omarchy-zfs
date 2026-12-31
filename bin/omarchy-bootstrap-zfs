@@ -716,11 +716,11 @@ stage_pacstrap() {
     # (ensure-mkinitcpio, snapper guard) fire inside the target immediately,
     # so the very first initramfs already carries the zfs hook.
     #
-    # Kernel: linux-omarchy, the kernel Omarchy 4.5 installs and makes the
+    # Kernel: linux-omarchy, the kernel Omarchy installs and makes the
     # default, with zfs-dkms + zfs-utils built into the ISO's [zfs-offline]
-    # mirror. OpenZFS 2.4.4 is the first release that builds for its 7.2
-    # series. archzfs cannot supply either: its zfs-linux-lts pins a kernel
-    # Arch rotated out long ago, and its zfs-dkms is 2.3.3. The omarchy-zfs
+    # mirror. OpenZFS 2.4.5 covers its 7.3 series (2.4.4 covered 7.2).
+    # archzfs cannot supply either: its zfs-linux-lts pins a kernel Arch
+    # rotated out long ago, and its zfs-dkms is 2.3.3. The omarchy-zfs
     # kernel guard prevents future skew.
     # zfsbootmenu: the generator, so stage_install_zbm can build a branded,
     # feature-matched ZBM image locally instead of shipping the vanilla
@@ -1135,11 +1135,40 @@ Server = https://omarchy-zfs.com/repo/any
 EOF
 }
 
+# The copied root image carries stock Arch pacman.conf + mirrorlist. Applying
+# Omarchy's own channel template pins core/extra to Omarchy's stable mirror so
+# its custom packages (hyprland, omarchy-keyring) and upstream libraries stay
+# version-matched; without it, Arch's live extra.db outruns [omarchy].
+apply_omarchy_pacman_defaults() {
+  if [[ -x $MNT/usr/bin/omarchy-apply-pacman ]]; then
+    run arch-chroot "$MNT" env OMARCHY_PATH=/usr/share/omarchy omarchy-apply-pacman stable
+  else
+    say "Applying Omarchy stable pacman.conf + mirrorlist from the target tree"
+    if ! (( DRY_RUN )); then
+      install -m644 "$MNT/usr/share/omarchy/default/pacman/pacman-stable.conf" "$MNT/etc/pacman.conf"
+      install -m644 "$MNT/usr/share/omarchy/default/pacman/mirrorlist-stable" "$MNT/etc/pacman.d/mirrorlist"
+    fi
+  fi
+}
+
+# A copied root image can have an empty pacman keyring; populate it from the
+# installed keyring packages before trusting repos or upgrading any keyring.
+populate_target_keyring() {
+  if ! (( DRY_RUN )); then
+    arch-chroot "$MNT" pacman-key --init
+    arch-chroot "$MNT" pacman-key --populate archlinux omarchy
+  else
+    log "would run pacman-key --init && pacman-key --populate archlinux omarchy in target"
+  fi
+}
+
 stage_run_omarchy_install() {
   if (( DRY_RUN )); then
     log "would install omarchy + omarchy-zfs and run apply-system/provision-user in chroot"
     return 0
   fi
+
+  populate_target_keyring
 
   if ! (( OFFLINE )); then
     if ! grep -q '^\[omarchy\]' "$MNT/etc/pacman.conf"; then
@@ -1147,7 +1176,7 @@ stage_run_omarchy_install() {
       cat <<'EOF' >> "$MNT/etc/pacman.conf"
 
 [omarchy]
-Server = https://pkgs.omarchy.org/$arch
+Server = https://pkgs.omarchy.org/stable/$arch
 EOF
       arch-chroot "$MNT" pacman-key --recv-keys "$OMARCHY_GPG_KEY" 2>/dev/null || true
       arch-chroot "$MNT" pacman-key --lsign-key "$OMARCHY_GPG_KEY" 2>/dev/null || true
@@ -1209,10 +1238,17 @@ EOF
     rm -rf "$MNT/opt/packages"
   fi
 
-  # After omarchy-apply-system, for every install: its post-install step
-  # rewrites /etc/pacman.conf from Omarchy's channel templates and drops a
-  # repo added before it (the 4.5 ISO's untouched run had the key, no repo).
+  # Omarchy's post-install steps rewrite /etc/pacman.conf and can drop repos
+  # added earlier. Re-assert the stable channel defaults + populated keyrings
+  # last, then restore [omarchy-zfs] and upgrade it so the repo/keyring guard
+  # is present on the installed system (1.2.3+).
+  apply_omarchy_pacman_defaults
+  populate_target_keyring
   add_omarchy_zfs_repo
+  if ! (( OFFLINE )); then
+    run arch-chroot "$MNT" pacman -Sy --noconfirm
+    run arch-chroot "$MNT" pacman -S --needed --noconfirm omarchy-zfs
+  fi
 
   # Deterministic initramfs pass: hooks inside pacstrap have gates of their
   # own (the kernel compat check vetoed -P on META grounds in validation), so
